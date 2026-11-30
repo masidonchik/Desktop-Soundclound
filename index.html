@@ -32,29 +32,14 @@
         </form>
         <p id="status" role="status"></p>
       </section>
-      <section class="deck" aria-labelledby="player-title">
-        <div class="deck-header">
-          <div>
-            <h2 id="player-title">Now playing</h2>
-            <p id="current">Open a link to start listening.</p>
-          </div>
-          <div id="actions" hidden>
-            <button id="save" type="button">Save to library</button>
-            <a id="source" target="_blank" rel="noopener" title="Open on SoundCloud" aria-label="Open on SoundCloud">↗</a>
-          </div>
+      <section id="saved-track-page" class="hero" aria-labelledby="saved-track-title" hidden>
+        <div class="recommendation-cover saved-track-cover">
+          <img id="saved-track-artwork" alt="">
         </div>
-        <div id="stage" class="stage" hidden>
-          <div class="record"><img id="artwork" alt="" hidden></div>
-          <div id="visualizer" class="visualizer" aria-hidden="true"></div>
-          <div class="transport">
-            <button id="toggle" type="button" disabled>Play</button>
-            <span id="elapsed">0:00</span>
-          </div>
-        </div>
-        <div id="placeholder" class="wave" aria-hidden="true"></div>
-        <div id="widget-controls" hidden>
-          <button id="show-widget" type="button" aria-expanded="false" aria-controls="player">SoundCloud controls</button>
-          <div id="player"></div>
+        <h2 id="saved-track-title" tabindex="-1"></h2>
+        <div class="saved-track-actions">
+          <button id="play-saved-track" class="primary" type="button">Play</button>
+          <a id="saved-track-source" target="_blank" rel="noopener">Open on SoundCloud ↗</a>
         </div>
       </section>
     </div>
@@ -65,5 +50,23 @@
       <ul id="recommendation-tracks"></ul>
     </section>
   </main>
+  <div id="player" inert aria-hidden="true"></div>
+  <footer id="playback-bar" aria-label="Playback controls">
+    <div class="mini-cover" aria-hidden="true">
+      <div class="record"><img id="mini-artwork" alt="" hidden></div>
+    </div>
+    <div class="transport">
+      <button id="previous" type="button" aria-label="Previous track" title="Previous track" disabled>⏮</button>
+      <button id="toggle" type="button" aria-label="Play" title="Play" disabled>▶</button>
+      <button id="stop" type="button" aria-label="Stop" title="Stop" disabled>■</button>
+      <button id="next" type="button" aria-label="Next track" title="Next track" disabled>⏭</button>
+    </div>
+    <div class="playback-progress">
+      <span id="elapsed">0:00</span>
+      <progress id="progress" aria-label="Playback progress" max="1" value="0"></progress>
+    </div>
+    <button id="mini-save" type="button" aria-label="Save to library" title="Save to library" disabled>♡</button>
+    <span id="mini-title">No track selected</span>
+  </footer>
 </body>
 </html>

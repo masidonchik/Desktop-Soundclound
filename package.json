@@ -1,1 +1,16 @@
-{"name":"cloud-deck","version":"1.0.0","main":"main.cjs","private":true}
+{
+  "name": "cloud-deck",
+  "version": "1.0.0",
+  "main": "main.cjs",
+  "private": true,
+  "devDependencies": {
+    "electron": "42.11.18",
+    "electron-builder": "26.18.0"
+  },
+  "description": "SoundCloud desktop player",
+  "scripts": {
+    "start": "electron .",
+    "dist:linux": "electron-builder --linux --x64 --publish never",
+    "dist:win": "electron-builder --win --x64 --publish never"
+  }
+}

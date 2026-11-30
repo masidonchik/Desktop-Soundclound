@@ -23,14 +23,16 @@ app.whenReady().then(async () => {
   });
 
   ipcMain.handle('soundcloud-page', async (event, kind, path) => {
+    const playlistArtwork = kind === 'artwork' && typeof path === 'string' &&
+      /^\/[a-z0-9_-]{1,100}\/sets\/[a-z0-9_-]{1,200}$/i.test(path);
     if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame ||
-        typeof path !== 'string' || !/^\/[a-z0-9_-]{1,100}(?:\/[a-z0-9_-]{1,200})?$/i.test(path)) {
+        typeof path !== 'string' || (!playlistArtwork && !/^\/[a-z0-9_-]{1,100}(?:\/[a-z0-9_-]{1,200})?$/i.test(path))) {
       throw new Error('Invalid SoundCloud page.');
     }
     const track = path.split('/').length === 3;
     const suffix = kind === 'artist' && !track ? '/tracks'
       : kind === 'related' && track ? '/recommended'
-      : kind === 'artwork' && track ? '' : null;
+      : kind === 'artwork' && (track || playlistArtwork) ? '' : null;
     if (suffix === null) throw new Error('Invalid SoundCloud page type.');
 
     const response = await fetch(`https://soundcloud.com${path}${suffix}`, {

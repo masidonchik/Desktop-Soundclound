@@ -1,0 +1,33 @@
+name: Package Cloud Deck
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            platform: linux
+            extension: tar.xz
+          - runner: windows-2025
+            platform: win
+            extension: exe
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npx --no-install electron-builder --${{ matrix.platform }} --x64 --publish never
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cloud-deck-${{ matrix.platform }}-x64
+          path: dist/*.${{ matrix.extension }}
+          if-no-files-found: error

@@ -1,0 +1,15 @@
+appId: com.masidonchik.clouddeck
+productName: Cloud Deck
+files:
+  - main.cjs
+  - preload.cjs
+  - index.html
+  - renderer.js
+  - style.css
+linux:
+  executableName: cloud-deck
+  target: tar.xz
+  artifactName: cloud-deck-${version}-linux-${arch}.${ext}
+win:
+  target: portable
+  artifactName: cloud-deck-${version}-windows-${arch}.${ext}

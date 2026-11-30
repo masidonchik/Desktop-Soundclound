@@ -7,28 +7,31 @@ const showRecommendations = document.querySelector('#show-recommendations');
 const recommendations = document.querySelector('#recommendations');
 const recommendationHint = document.querySelector('#recommendation-hint');
 const recommendationTracks = document.querySelector('#recommendation-tracks');
-const save = document.querySelector('#save');
+const savedTrackPage = document.querySelector('#saved-track-page');
+const savedTrackArtwork = document.querySelector('#saved-track-artwork');
+const savedTrackTitle = document.querySelector('#saved-track-title');
+const savedTrackSource = document.querySelector('#saved-track-source');
+const playSavedTrack = document.querySelector('#play-saved-track');
 const player = document.querySelector('#player');
-const stage = document.querySelector('#stage');
-const artwork = document.querySelector('#artwork');
+const miniArtwork = document.querySelector('#mini-artwork');
+const miniTitle = document.querySelector('#mini-title');
+const miniSave = document.querySelector('#mini-save');
+const playbackBar = document.querySelector('#playback-bar');
 const toggle = document.querySelector('#toggle');
+const stop = document.querySelector('#stop');
+const previous = document.querySelector('#previous');
+const next = document.querySelector('#next');
 const elapsed = document.querySelector('#elapsed');
-const widgetControls = document.querySelector('#widget-controls');
-const showWidget = document.querySelector('#show-widget');
-const visualizer = document.querySelector('#visualizer');
-const bars = Array.from({ length: 48 }, (_, index) => {
-  const bar = document.createElement('span');
-  const height = 12 + Math.abs(Math.sin(index * 2.13) * Math.cos(index * .23)) * 42;
-  bar.style.setProperty('--height', height + 'px');
-  bar.style.setProperty('--delay', -(index % 11) * 70 + 'ms');
-  return bar;
-});
-visualizer.append(...bars);
+const playbackProgress = document.querySelector('#progress');
 let connectTimer;
 let widgetController;
+let soundIndex = 0;
+let soundCount = 0;
 
 const storageKey = 'cloud-deck-library';
 let active = null;
+let currentTrackHref;
+let selectedSavedTrack;
 let saved = [];
 
 function parseLink(value) {
@@ -207,11 +210,21 @@ document.querySelector('#back-to-player').addEventListener('click', () => {
   showRecommendations.focus();
 });
 
+function updateMiniSave() {
+  const isSaved = saved.includes(currentTrackHref);
+  const action = isSaved ? 'Remove from library' : 'Save to library';
+  miniSave.disabled = !currentTrackHref;
+  miniSave.textContent = isSaved ? '♥' : '♡';
+  miniSave.title = action;
+  miniSave.setAttribute('aria-label', action);
+}
+
 function renderLibrary() {
+  updateTransport();
+  updateMiniSave();
   if (!recommendations.hidden) renderRecommendations();
   library.replaceChildren();
   empty.hidden = saved.length > 0;
-  save.textContent = saved.includes(active?.href) ? 'Remove from library' : 'Save to library';
 
   for (const href of saved) {
     const url = new URL(href);
@@ -219,39 +232,80 @@ function renderLibrary() {
     const button = document.createElement('button');
     button.textContent = label(url);
     button.title = href;
-    if (active?.href === href) button.setAttribute('aria-current', 'true');
+    if (selectedSavedTrack?.href === href) button.setAttribute('aria-current', 'true');
     button.addEventListener('click', () => {
       showListeningRoom();
-      openTrack(url);
+      selectedSavedTrack = url;
+      library.querySelector('[aria-current]')?.removeAttribute('aria-current');
+      button.setAttribute('aria-current', 'true');
+      savedTrackTitle.textContent = label(url);
+      savedTrackSource.href = url.href;
+      savedTrackArtwork.classList.remove('loaded');
+      savedTrackArtwork.removeAttribute('src');
+      const cover = url.href === active?.href && miniArtwork.getAttribute('src');
+      if (cover) {
+        savedTrackArtwork.src = cover;
+      } else if (url.hostname === 'soundcloud.com' || url.hostname === 'www.soundcloud.com') {
+        void getSoundCloudPage('artwork', url.pathname.replace(/\/$/, '')).then((image) => {
+          if (image && selectedSavedTrack === url) savedTrackArtwork.src = image;
+        });
+      }
+      savedTrackPage.hidden = false;
+      savedTrackTitle.focus();
     });
     item.append(button);
     library.append(item);
   }
 }
 
-function setWidgetVisible(visible) {
-  widgetControls.classList.toggle('expanded', visible);
-  showWidget.setAttribute('aria-expanded', String(visible));
-}
+savedTrackArtwork.addEventListener('load', () => savedTrackArtwork.classList.add('loaded'));
+savedTrackArtwork.addEventListener('error', () => savedTrackArtwork.classList.remove('loaded'));
 
-showWidget.addEventListener('click', () => setWidgetVisible(!widgetControls.classList.contains('expanded')));
+playSavedTrack.addEventListener('click', () => {
+  if (selectedSavedTrack?.href === active?.href) {
+    if (!toggle.disabled) widgetController.play();
+    return;
+  }
+  if (selectedSavedTrack) openTrack(selectedSavedTrack, true);
+});
 
 function setPlaying(playing) {
-  stage.classList.toggle('playing', playing);
-  toggle.textContent = playing ? 'Pause' : 'Play';
+  playbackBar.classList.toggle('playing', playing);
+  toggle.textContent = playing ? '❚❚' : '▶';
+  toggle.title = playing ? 'Pause' : 'Play';
+  toggle.setAttribute('aria-label', toggle.title);
 }
 
 function updateProgress(event) {
   const seconds = Math.floor((event.currentPosition || 0) / 1000);
   elapsed.textContent = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
   const progress = Math.max(0, Math.min(1, event.relativePosition || 0));
-  bars.forEach((bar, index) => bar.classList.toggle('played', index < progress * bars.length));
+  playbackProgress.value = progress;
 }
 
-function playNextSaved() {
-  const index = saved.indexOf(active.href);
-  const next = saved[index + 1] ?? saved[0];
-  if (next) openTrack(new URL(next), true);
+function adjacentSaved(direction) {
+  if (!saved.length) return;
+  const index = saved.indexOf(active?.href);
+  if (index < 0) return direction > 0 ? saved[0] : saved.at(-1);
+  return saved[(index + direction + saved.length) % saved.length];
+}
+
+function updateTransport() {
+  stop.disabled = toggle.disabled;
+  const previousHref = adjacentSaved(-1);
+  const nextHref = adjacentSaved(1);
+  previous.disabled = toggle.disabled || !(soundIndex > 0 || (previousHref && previousHref !== active?.href));
+  next.disabled = toggle.disabled || !(soundIndex + 1 < soundCount || (nextHref && nextHref !== active?.href));
+}
+
+function moveTrack(direction) {
+  const targetIndex = soundIndex + direction;
+  if (targetIndex >= 0 && targetIndex < soundCount) {
+    widgetController.skip(targetIndex);
+    return;
+  }
+  const href = adjacentSaved(direction);
+  if (href && href !== active?.href) openTrack(new URL(href), true);
 }
 
 function connectWidget(frame) {
@@ -269,22 +323,26 @@ function connectWidget(frame) {
     controller.getCurrentSound((sound) => {
       if (widgetController !== controller) return;
       const image = sound?.artwork_url || sound?.user?.avatar_url;
-      artwork.hidden = true;
-      if (typeof image === 'string' && /^https:\/\/i[1-4]\.sndcdn\.com\//.test(image)) {
-        artwork.src = image.replace(/-large(\.[a-z]+)(?=$|\?)/i, '-t500x500$1');
-      } else {
-        artwork.removeAttribute('src');
+      miniTitle.textContent = sound?.title || label(active);
+      currentTrackHref = parseLink(sound?.permalink_url)?.href || active.href;
+      updateMiniSave();
+      const url = typeof image === 'string' && /^https:\/\/i[1-4]\.sndcdn\.com\//.test(image) ? image : '';
+      if (url !== (miniArtwork.getAttribute('src') || '')) {
+        miniArtwork.hidden = true;
+        if (url) miniArtwork.src = url;
+        else miniArtwork.removeAttribute('src');
       }
     });
   }
 
   let currentSoundIndex;
   let failed = false;
-  function onPlay() {
-    setPlaying(true);
+  function updateSound() {
     controller.getCurrentSoundIndex((index) => {
       if (widgetController !== controller || index === currentSoundIndex) return;
       currentSoundIndex = index;
+      soundIndex = index;
+      updateTransport();
       updateArtwork();
     });
   }
@@ -293,10 +351,20 @@ function connectWidget(frame) {
     if (failed) return;
     clearTimeout(connectTimer);
     toggle.disabled = false;
+    updateTransport();
     status.textContent = '';
     updateArtwork();
+    updateSound();
+    controller.getSounds((sounds) => {
+      if (widgetController !== controller || !Array.isArray(sounds)) return;
+      soundCount = sounds.length;
+      updateTransport();
+    });
   });
-  bind(events.PLAY, onPlay);
+  bind(events.PLAY, () => {
+    setPlaying(true);
+    updateSound();
+  });
   bind(events.PAUSE, () => setPlaying(false));
   bind(events.FINISH, () => {
     setPlaying(false);
@@ -305,7 +373,8 @@ function connectWidget(frame) {
     controller.getSounds((sounds) => {
       if (widgetController !== controller || !Array.isArray(sounds)) return;
       if (sounds.length === 1 || (sounds.length > 1 && finishedIndex === sounds.length - 1)) {
-        playNextSaved();
+        const href = adjacentSaved(1);
+        if (href) openTrack(new URL(href), true);
       }
     });
   });
@@ -316,33 +385,52 @@ function connectWidget(frame) {
     clearTimeout(connectTimer);
     setPlaying(false);
     toggle.disabled = true;
-    setWidgetVisible(true);
-    status.textContent = 'SoundCloud couldn’t play this link. Try the SoundCloud controls or open the original link.';
+    updateTransport();
+    status.textContent = 'SoundCloud couldn’t play this link. Try opening the link on SoundCloud.';
   });
 }
 
-artwork.addEventListener('load', () => { artwork.hidden = false; });
-artwork.addEventListener('error', () => { artwork.hidden = true; });
+miniArtwork.addEventListener('load', () => {
+  miniArtwork.hidden = false;
+  if (selectedSavedTrack?.href === active?.href && !savedTrackArtwork.hasAttribute('src')) {
+    savedTrackArtwork.src = miniArtwork.src;
+  }
+});
+miniArtwork.addEventListener('error', () => { miniArtwork.hidden = true; });
 toggle.addEventListener('click', () => widgetController?.toggle());
+document.addEventListener('keydown', (event) => {
+  if (event.code !== 'Space' || event.defaultPrevented || event.isComposing ||
+      event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || toggle.disabled) return;
+  if (event.target.isContentEditable || event.target.closest('input, textarea, select')) return;
+  // Keep keyboard activation for controls reached by Tab.
+  if (event.target !== toggle && event.target.closest('button:focus-visible, a:focus-visible')) return;
+  event.preventDefault();
+  if (!event.repeat) toggle.click();
+});
+stop.addEventListener('click', () => {
+  widgetController.pause();
+  widgetController.seekTo(0);
+  setPlaying(false);
+  updateProgress({});
+});
+previous.addEventListener('click', () => moveTrack(-1));
+next.addEventListener('click', () => moveTrack(1));
 
 function openTrack(url, autoplay = false) {
   clearTimeout(connectTimer);
   widgetController = null;
   toggle.disabled = true;
+  soundIndex = 0;
+  soundCount = 0;
   setPlaying(false);
   updateProgress({});
-  artwork.hidden = true;
-  artwork.removeAttribute('src');
-  stage.hidden = false;
-  document.querySelector('#placeholder').hidden = true;
-  widgetControls.hidden = false;
-  setWidgetVisible(false);
+  miniArtwork.hidden = true;
+  miniArtwork.removeAttribute('src');
   active = url;
+  currentTrackHref = url.href;
+  miniTitle.textContent = label(url);
   input.value = url.href;
   status.textContent = '';
-  document.querySelector('#current').textContent = label(url);
-  document.querySelector('#source').href = url.href;
-  document.querySelector('#actions').hidden = false;
 
   const widget = new URL('https://w.soundcloud.com/player/');
   widget.search = new URLSearchParams({
@@ -365,8 +453,7 @@ function openTrack(url, autoplay = false) {
     if (Date.now() < deadline) {
       connectTimer = setTimeout(waitForWidget, 150);
     } else {
-      setWidgetVisible(true);
-      status.textContent = 'The desktop controls couldn’t connect. Try the SoundCloud controls below.';
+      status.textContent = 'The desktop controls couldn’t connect. Try reopening the link.';
     }
   }
   waitForWidget();
@@ -405,6 +492,8 @@ function updateLibrary(href) {
   return true;
 }
 
-save.addEventListener('click', () => updateLibrary(active.href));
+miniSave.addEventListener('click', () => {
+  if (currentTrackHref) updateLibrary(currentTrackHref);
+});
 
 renderLibrary();
