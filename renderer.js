@@ -3,6 +3,10 @@ const input = document.querySelector('#link');
 const status = document.querySelector('#status');
 const library = document.querySelector('#library');
 const empty = document.querySelector('#empty');
+const showRecommendations = document.querySelector('#show-recommendations');
+const recommendations = document.querySelector('#recommendations');
+const recommendationHint = document.querySelector('#recommendation-hint');
+const recommendationTracks = document.querySelector('#recommendation-tracks');
 const save = document.querySelector('#save');
 const player = document.querySelector('#player');
 const stage = document.querySelector('#stage');
@@ -56,7 +60,155 @@ function label(url) {
   return parts.at(-1).replace(/-/g, ' ');
 }
 
+const listeningRoom = document.querySelector('#listening-room');
+const recommendationTitle = document.querySelector('#recommendations-title');
+let recommendationRequest = 0;
+
+function showListeningRoom() {
+  recommendations.hidden = true;
+  listeningRoom.hidden = false;
+  showRecommendations.setAttribute('aria-expanded', 'false');
+  ++recommendationRequest;
+}
+
+function trackKey(url) {
+  return url.pathname.replace(/\/$/, '').toLowerCase();
+}
+
+const soundcloudPages = new Map();
+
+function getSoundCloudPage(kind, path) {
+  const key = kind + ':' + path;
+  if (!soundcloudPages.has(key)) {
+    const request = window.cloudDeck.soundcloudPage(kind, path).catch(() => {
+      soundcloudPages.delete(key);
+      return '';
+    });
+    soundcloudPages.set(key, request);
+  }
+  return soundcloudPages.get(key);
+}
+
+function addRecommendation(track) {
+  const item = document.createElement('li');
+  item.dataset.track = trackKey(track.url);
+  const play = document.createElement('button');
+  play.type = 'button';
+  play.className = 'recommendation-play';
+  play.addEventListener('click', () => {
+    showListeningRoom();
+    openTrack(track.url, true);
+    input.focus();
+  });
+  const cover = document.createElement('span');
+  cover.className = 'recommendation-cover';
+  const image = document.createElement('img');
+  image.alt = '';
+  image.loading = 'lazy';
+  image.addEventListener('load', () => { image.classList.add('loaded'); });
+  cover.append(image);
+
+  const title = document.createElement('strong');
+  title.textContent = track.title;
+  const artist = document.createElement('small');
+  artist.textContent = track.artist;
+  play.append(cover, title, artist);
+
+  const add = document.createElement('button');
+  add.type = 'button';
+  add.className = 'recommendation-save';
+  add.textContent = 'Save';
+  add.setAttribute('aria-label', 'Save ' + track.title + ' to library');
+  add.addEventListener('click', () => {
+    if (!updateLibrary(track.url.href)) return;
+    (recommendationTracks.querySelector('.recommendation-save') || recommendationTitle).focus();
+  });
+
+  item.append(play, add);
+  recommendationTracks.append(item);
+  void getSoundCloudPage('artwork', track.url.pathname).then((artworkUrl) => {
+    if (artworkUrl && item.isConnected) image.src = artworkUrl;
+  });
+}
+
+async function renderRecommendations() {
+  const request = ++recommendationRequest;
+  const savedUrls = saved.map((href) => new URL(href));
+  const savedPaths = new Set(savedUrls.map(trackKey));
+  const publicPaths = savedUrls
+    .filter((url) => ['soundcloud.com', 'www.soundcloud.com'].includes(url.hostname))
+    .map(trackKey);
+  const artists = [...new Set(publicPaths.map((path) => '/' + path.split('/')[1]))].slice(0, 6);
+  const seeds = [...new Set(publicPaths.filter((path) => path.split('/').length === 3))].slice(0, 6);
+  const sources = [
+    ...artists.map((path) => getSoundCloudPage('artist', path)),
+    ...seeds.map((path) => getSoundCloudPage('related', path)),
+  ];
+
+  for (const card of [...recommendationTracks.children]) {
+    if (savedPaths.has(card.dataset.track)) card.remove();
+  }
+
+  if (!sources.length) {
+    recommendationTracks.replaceChildren();
+    recommendationHint.textContent = 'Save a track or playlist using its full SoundCloud link to get recommendations.';
+    return;
+  }
+
+  recommendationHint.textContent = 'Finding songs based on your saved music…';
+  const pages = await Promise.all(sources);
+  if (request !== recommendationRequest) return;
+
+  const seen = new Set([...savedPaths, ...Array.from(recommendationTracks.children, (card) => card.dataset.track)]);
+  function appendTracks(listings) {
+    for (const page of listings) {
+      if (recommendationTracks.children.length >= 20) return;
+      const markup = document.createElement('template');
+      markup.innerHTML = page;
+      for (const heading of markup.content.querySelectorAll('article h2[itemprop="name"]')) {
+        const link = heading.querySelector('a[itemprop="url"]');
+        const path = link?.getAttribute('href');
+        if (!path || !/^\/[a-z0-9_-]+\/[a-z0-9_-]+$/i.test(path)) continue;
+        const url = parseLink('https://soundcloud.com' + path);
+        const title = link.textContent.trim();
+        if (!url || !title || seen.has(trackKey(url))) continue;
+        seen.add(trackKey(url));
+        const artist = heading.querySelector('a:not([itemprop])')?.textContent.trim() || path.split('/')[1];
+        addRecommendation({ url, title, artist });
+        if (recommendationTracks.children.length >= 20) return;
+      }
+    }
+  }
+
+  appendTracks(pages);
+  if (recommendationTracks.children.length < 20) {
+    const relatedSeeds = [...recommendationTracks.children].slice(0, 3);
+    const related = await Promise.all(relatedSeeds.map((card) => getSoundCloudPage('related', card.dataset.track)));
+    if (request !== recommendationRequest) return;
+    appendTracks(related);
+  }
+
+  const count = recommendationTracks.children.length;
+  recommendationHint.textContent = count
+    ? count === 20 ? 'Based on your saved music.' : `${count} recommendations available from your saved music.`
+    : pages.some(Boolean) ? 'No new songs found for your saved music.' : 'SoundCloud listings are unavailable. Try again in a moment.';
+}
+
+showRecommendations.addEventListener('click', () => {
+  listeningRoom.hidden = true;
+  recommendations.hidden = false;
+  showRecommendations.setAttribute('aria-expanded', 'true');
+  recommendationTitle.focus();
+  void renderRecommendations();
+});
+
+document.querySelector('#back-to-player').addEventListener('click', () => {
+  showListeningRoom();
+  showRecommendations.focus();
+});
+
 function renderLibrary() {
+  if (!recommendations.hidden) renderRecommendations();
   library.replaceChildren();
   empty.hidden = saved.length > 0;
   save.textContent = saved.includes(active?.href) ? 'Remove from library' : 'Save to library';
@@ -68,7 +220,10 @@ function renderLibrary() {
     button.textContent = label(url);
     button.title = href;
     if (active?.href === href) button.setAttribute('aria-current', 'true');
-    button.addEventListener('click', () => openTrack(url));
+    button.addEventListener('click', () => {
+      showListeningRoom();
+      openTrack(url);
+    });
     item.append(button);
     library.append(item);
   }
@@ -233,18 +388,23 @@ form.addEventListener('submit', (event) => {
   openTrack(url);
 });
 
-save.addEventListener('click', () => {
-  const next = saved.includes(active.href)
-    ? saved.filter((href) => href !== active.href)
-    : [active.href, ...saved];
+function updateLibrary(href) {
+  const removing = saved.includes(href);
+  const next = removing ? saved.filter((value) => value !== href) : [href, ...saved];
   try {
     localStorage.setItem(storageKey, JSON.stringify(next));
-    saved = next;
-    status.textContent = saved.includes(active.href) ? 'Saved to your library.' : 'Removed from your library.';
-    renderLibrary();
   } catch {
-    status.textContent = 'Could not update your library.';
+    const message = 'Could not update your library.';
+    (recommendations.hidden ? status : recommendationHint).textContent = message;
+    return false;
   }
-});
+
+  saved = next;
+  status.textContent = removing ? 'Removed from your library.' : 'Saved to your library.';
+  renderLibrary();
+  return true;
+}
+
+save.addEventListener('click', () => updateLibrary(active.href));
 
 renderLibrary();

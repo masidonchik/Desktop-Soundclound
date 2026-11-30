@@ -13,47 +13,56 @@
   <aside>
     <header><span class="mark" aria-hidden="true">◒</span> Cloud Deck</header>
     <a class="browse" href="https://soundcloud.com/discover" target="_blank" rel="noopener">Explore SoundCloud <span aria-hidden="true">↗</span></a>
+    <button id="show-recommendations" type="button" aria-expanded="false" aria-controls="recommendations">Recommendations</button>
     <h2>Saved library</h2>
     <p id="empty">Saved tracks and playlists appear here.</p>
     <ul id="library"></ul>
   </aside>
   <main>
-    <section class="hero">
-      <p class="eyebrow">SOUNDCLOUD DESKTOP PLAYER</p>
-      <h1>Listening room</h1>
-      <form id="open">
-        <label for="link">SoundCloud track or playlist link</label>
-        <div class="input-row">
-          <input id="link" type="url" placeholder="https://soundcloud.com/…" required>
-          <button class="primary" type="submit">Open link</button>
+    <div id="listening-room">
+      <section class="hero">
+        <p class="eyebrow">SOUNDCLOUD DESKTOP PLAYER</p>
+        <h1>Listening room</h1>
+        <form id="open">
+          <label for="link">SoundCloud track or playlist link</label>
+          <div class="input-row">
+            <input id="link" type="url" placeholder="https://soundcloud.com/…" required>
+            <button class="primary" type="submit">Open link</button>
+          </div>
+        </form>
+        <p id="status" role="status"></p>
+      </section>
+      <section class="deck" aria-labelledby="player-title">
+        <div class="deck-header">
+          <div>
+            <h2 id="player-title">Now playing</h2>
+            <p id="current">Open a link to start listening.</p>
+          </div>
+          <div id="actions" hidden>
+            <button id="save" type="button">Save to library</button>
+            <a id="source" target="_blank" rel="noopener" title="Open on SoundCloud" aria-label="Open on SoundCloud">↗</a>
+          </div>
         </div>
-      </form>
-      <p id="status" role="status"></p>
-    </section>
-    <section class="deck" aria-labelledby="player-title">
-      <div class="deck-header">
-        <div>
-          <h2 id="player-title">Now playing</h2>
-          <p id="current">Open a link to start listening.</p>
+        <div id="stage" class="stage" hidden>
+          <div class="record"><img id="artwork" alt="" hidden></div>
+          <div id="visualizer" class="visualizer" aria-hidden="true"></div>
+          <div class="transport">
+            <button id="toggle" type="button" disabled>Play</button>
+            <span id="elapsed">0:00</span>
+          </div>
         </div>
-        <div id="actions" hidden>
-          <button id="save" type="button">Save to library</button>
-          <a id="source" target="_blank" rel="noopener" title="Open on SoundCloud" aria-label="Open on SoundCloud">↗</a>
+        <div id="placeholder" class="wave" aria-hidden="true"></div>
+        <div id="widget-controls" hidden>
+          <button id="show-widget" type="button" aria-expanded="false" aria-controls="player">SoundCloud controls</button>
+          <div id="player"></div>
         </div>
-      </div>
-      <div id="stage" class="stage" hidden>
-        <div class="record"><img id="artwork" alt="" hidden></div>
-        <div id="visualizer" class="visualizer" aria-hidden="true"></div>
-        <div class="transport">
-          <button id="toggle" type="button" disabled>Play</button>
-          <span id="elapsed">0:00</span>
-        </div>
-      </div>
-      <div id="placeholder" class="wave" aria-hidden="true"></div>
-      <div id="widget-controls" hidden>
-        <button id="show-widget" type="button" aria-expanded="false" aria-controls="player">SoundCloud controls</button>
-        <div id="player"></div>
-      </div>
+      </section>
+    </div>
+    <section id="recommendations" class="hero" aria-labelledby="recommendations-title" hidden>
+      <button id="back-to-player" type="button">← Listening room</button>
+      <h1 id="recommendations-title" tabindex="-1">Recommendations</h1>
+      <p id="recommendation-hint" role="status"></p>
+      <ul id="recommendation-tracks"></ul>
     </section>
   </main>
 </body>
