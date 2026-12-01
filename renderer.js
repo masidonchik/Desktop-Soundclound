@@ -3,6 +3,10 @@ const input = document.querySelector('#link');
 const status = document.querySelector('#status');
 const library = document.querySelector('#library');
 const empty = document.querySelector('#empty');
+const libraryPage = document.querySelector('#library-page');
+const libraryTitle = document.querySelector('#library-title');
+const showLibrary = document.querySelector('#show-library');
+const showListeningRoomButton = document.querySelector('#show-listening-room');
 const showRecommendations = document.querySelector('#show-recommendations');
 const recommendations = document.querySelector('#recommendations');
 const recommendationHint = document.querySelector('#recommendation-hint');
@@ -23,12 +27,14 @@ const previous = document.querySelector('#previous');
 const next = document.querySelector('#next');
 const elapsed = document.querySelector('#elapsed');
 const playbackProgress = document.querySelector('#progress');
+const volume = document.querySelector('#volume');
 let connectTimer;
 let widgetController;
 let soundIndex = 0;
 let soundCount = 0;
 
 const storageKey = 'cloud-deck-library';
+const volumeStorageKey = 'cloud-deck-volume';
 let active = null;
 let currentTrackHref;
 let selectedSavedTrack;
@@ -57,6 +63,13 @@ try {
   status.textContent = 'Could not read your saved library.';
 }
 
+try {
+  const storedVolume = localStorage.getItem(volumeStorageKey);
+  if (storedVolume !== null) volume.value = storedVolume;
+} catch {
+  // Volume is still available for this session.
+}
+
 function label(url) {
   const parts = url.pathname.split('/').filter(Boolean);
   if (parts.length === 1) return url.hostname + url.pathname;
@@ -67,11 +80,25 @@ const listeningRoom = document.querySelector('#listening-room');
 const recommendationTitle = document.querySelector('#recommendations-title');
 let recommendationRequest = 0;
 
-function showListeningRoom() {
-  recommendations.hidden = true;
-  listeningRoom.hidden = false;
-  showRecommendations.setAttribute('aria-expanded', 'false');
+function showPage(page) {
+  for (const [section, button] of [
+    [listeningRoom, showListeningRoomButton],
+    [recommendations, showRecommendations],
+    [libraryPage, showLibrary],
+    [savedTrackPage, null],
+  ]) {
+    section.hidden = section !== page;
+    if (!button) continue;
+    if (section.hidden) button.removeAttribute('aria-current');
+    else button.setAttribute('aria-current', 'page');
+  }
+  if (page === savedTrackPage) showLibrary.setAttribute('aria-current', 'page');
+  showRecommendations.setAttribute('aria-expanded', String(page === recommendations));
   ++recommendationRequest;
+}
+
+function showListeningRoom() {
+  showPage(listeningRoom);
 }
 
 function trackKey(url) {
@@ -197,10 +224,16 @@ async function renderRecommendations() {
     : pages.some(Boolean) ? 'No new songs found for your saved music.' : 'SoundCloud listings are unavailable. Try again in a moment.';
 }
 
+showListeningRoomButton.addEventListener('click', showListeningRoom);
+
+showLibrary.addEventListener('click', () => {
+  showPage(libraryPage);
+  renderLibrary();
+  libraryTitle.focus();
+});
+
 showRecommendations.addEventListener('click', () => {
-  listeningRoom.hidden = true;
-  recommendations.hidden = false;
-  showRecommendations.setAttribute('aria-expanded', 'true');
+  showPage(recommendations);
   recommendationTitle.focus();
   void renderRecommendations();
 });
@@ -223,6 +256,7 @@ function renderLibrary() {
   updateTransport();
   updateMiniSave();
   if (!recommendations.hidden) renderRecommendations();
+  if (libraryPage.hidden) return;
   library.replaceChildren();
   empty.hidden = saved.length > 0;
 
@@ -230,11 +264,26 @@ function renderLibrary() {
     const url = new URL(href);
     const item = document.createElement('li');
     const button = document.createElement('button');
-    button.textContent = label(url);
+    button.className = 'library-card';
     button.title = href;
+    const cover = document.createElement('span');
+    cover.className = 'recommendation-cover';
+    const image = document.createElement('img');
+    image.alt = '';
+    image.loading = 'lazy';
+    image.addEventListener('load', () => image.classList.add('loaded'));
+    cover.append(image);
+    const title = document.createElement('span');
+    title.textContent = label(url);
+    button.append(cover, title);
+    if (url.hostname === 'soundcloud.com' || url.hostname === 'www.soundcloud.com') {
+      void getSoundCloudPage('artwork', url.pathname.replace(/\/$/, '')).then((artwork) => {
+        if (artwork && item.isConnected) image.src = artwork;
+      });
+    }
     if (selectedSavedTrack?.href === href) button.setAttribute('aria-current', 'true');
     button.addEventListener('click', () => {
-      showListeningRoom();
+      showPage(savedTrackPage);
       selectedSavedTrack = url;
       library.querySelector('[aria-current]')?.removeAttribute('aria-current');
       button.setAttribute('aria-current', 'true');
@@ -250,7 +299,6 @@ function renderLibrary() {
           if (image && selectedSavedTrack === url) savedTrackArtwork.src = image;
         });
       }
-      savedTrackPage.hidden = false;
       savedTrackTitle.focus();
     });
     item.append(button);
@@ -350,6 +398,7 @@ function connectWidget(frame) {
   bind(events.READY, () => {
     if (failed) return;
     clearTimeout(connectTimer);
+    controller.setVolume(volume.valueAsNumber);
     toggle.disabled = false;
     updateTransport();
     status.textContent = '';
@@ -398,6 +447,16 @@ miniArtwork.addEventListener('load', () => {
 });
 miniArtwork.addEventListener('error', () => { miniArtwork.hidden = true; });
 toggle.addEventListener('click', () => widgetController?.toggle());
+volume.addEventListener('input', () => {
+  if (!toggle.disabled) widgetController.setVolume(volume.valueAsNumber);
+});
+volume.addEventListener('change', () => {
+  try {
+    localStorage.setItem(volumeStorageKey, volume.value);
+  } catch {
+    // Keep the selected volume even when storage is unavailable.
+  }
+});
 document.addEventListener('keydown', (event) => {
   if (event.code !== 'Space' || event.defaultPrevented || event.isComposing ||
       event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || toggle.disabled) return;

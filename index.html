@@ -10,17 +10,18 @@
   <script src="renderer.js" defer></script>
 </head>
 <body>
-  <aside>
-    <header><span class="mark" aria-hidden="true">◒</span> Cloud Deck</header>
-    <a class="browse" href="https://soundcloud.com/discover" target="_blank" rel="noopener">Explore SoundCloud <span aria-hidden="true">↗</span></a>
-    <button id="show-recommendations" type="button" aria-expanded="false" aria-controls="recommendations">Recommendations</button>
-    <h2>Saved library</h2>
-    <p id="empty">Saved tracks and playlists appear here.</p>
-    <ul id="library"></ul>
-  </aside>
+  <header class="app-header">
+    <nav class="app-menu" aria-label="Main navigation">
+      <span class="app-brand"><span class="mark" aria-hidden="true">◒</span> Cloud Deck</span>
+      <button id="show-listening-room" type="button" aria-controls="listening-room" aria-current="page">Listening room</button>
+      <button id="show-recommendations" type="button" aria-expanded="false" aria-controls="recommendations">Recommendations</button>
+      <button id="show-library" type="button" aria-controls="library-page">Saved library</button>
+      <a class="browse" href="https://soundcloud.com/discover" target="_blank" rel="noopener">Explore SoundCloud <span aria-hidden="true">↗</span></a>
+    </nav>
+  </header>
   <main>
     <div id="listening-room">
-      <section class="hero">
+      <section>
         <p class="eyebrow">SOUNDCLOUD DESKTOP PLAYER</p>
         <h1>Listening room</h1>
         <form id="open">
@@ -32,18 +33,23 @@
         </form>
         <p id="status" role="status"></p>
       </section>
-      <section id="saved-track-page" class="hero" aria-labelledby="saved-track-title" hidden>
-        <div class="recommendation-cover saved-track-cover">
-          <img id="saved-track-artwork" alt="">
-        </div>
-        <h2 id="saved-track-title" tabindex="-1"></h2>
-        <div class="saved-track-actions">
-          <button id="play-saved-track" class="primary" type="button">Play</button>
-          <a id="saved-track-source" target="_blank" rel="noopener">Open on SoundCloud ↗</a>
-        </div>
-      </section>
     </div>
-    <section id="recommendations" class="hero" aria-labelledby="recommendations-title" hidden>
+    <section id="saved-track-page" class="hero" aria-labelledby="saved-track-title" hidden>
+      <div class="recommendation-cover saved-track-cover">
+        <img id="saved-track-artwork" alt="">
+      </div>
+      <h2 id="saved-track-title" tabindex="-1"></h2>
+      <div class="saved-track-actions">
+        <button id="play-saved-track" class="primary" type="button">Play</button>
+        <a id="saved-track-source" target="_blank" rel="noopener">Open on SoundCloud ↗</a>
+      </div>
+    </section>
+    <section id="library-page" aria-labelledby="library-title" hidden>
+      <h1 id="library-title" tabindex="-1">Saved library</h1>
+      <p id="empty">Save a track or playlist with the heart button to see it here.</p>
+      <ul id="library" aria-label="Saved tracks and playlists"></ul>
+    </section>
+    <section id="recommendations" aria-labelledby="recommendations-title" hidden>
       <button id="back-to-player" type="button">← Listening room</button>
       <h1 id="recommendations-title" tabindex="-1">Recommendations</h1>
       <p id="recommendation-hint" role="status"></p>
@@ -67,6 +73,10 @@
     </div>
     <button id="mini-save" type="button" aria-label="Save to library" title="Save to library" disabled>♡</button>
     <span id="mini-title">No track selected</span>
+    <div class="playback-volume">
+      <label for="volume">Volume</label>
+      <input id="volume" type="range" min="0" max="100" value="100">
+    </div>
   </footer>
 </body>
 </html>
