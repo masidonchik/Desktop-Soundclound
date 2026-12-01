@@ -6,6 +6,11 @@ const empty = document.querySelector('#empty');
 const libraryPage = document.querySelector('#library-page');
 const libraryTitle = document.querySelector('#library-title');
 const showLibrary = document.querySelector('#show-library');
+const showMyWave = document.querySelector('#show-my-wave');
+const myWave = document.querySelector('#my-wave');
+const waveTitle = document.querySelector('#my-wave-title');
+const playWave = document.querySelector('#play-wave');
+const waveStatus = document.querySelector('#wave-status');
 const showListeningRoomButton = document.querySelector('#show-listening-room');
 const showRecommendations = document.querySelector('#show-recommendations');
 const recommendations = document.querySelector('#recommendations');
@@ -48,6 +53,9 @@ let active = null;
 let currentTrackHref;
 let selectedSavedTrack;
 let saved = [];
+let waveQueue = null;
+let waveIndex = 0;
+let waveRequest = 0;
 
 function parseLink(value) {
   try {
@@ -120,6 +128,7 @@ function showPage(page) {
     [listeningRoom, showListeningRoomButton],
     [recommendations, showRecommendations],
     [libraryPage, showLibrary],
+    [myWave, showMyWave],
     [savedTrackPage, null],
   ]) {
     section.hidden = section !== page;
@@ -279,13 +288,25 @@ function addRecommendation(list, track, keepSaved, isSaved) {
   });
 }
 
-async function renderRecommendations() {
-  const request = ++recommendationRequest;
-  clearTimeout(recommendationRefreshTimer);
-  const now = new Date();
-  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
-  recommendationRefreshTimer = setTimeout(() => void renderRecommendations(), tomorrow - now);
-  const periods = recommendationPeriods(now);
+function listedTracks(page) {
+  const markup = document.createElement('template');
+  markup.innerHTML = page;
+  const tracks = new Map();
+  for (const heading of markup.content.querySelectorAll('article h2[itemprop="name"]')) {
+    const link = heading.querySelector('a[itemprop="url"]');
+    const path = link?.getAttribute('href');
+    if (!path || !/^\/[a-z0-9_-]{1,100}\/[a-z0-9_-]{1,200}$/i.test(path)) continue;
+    const key = path.toLowerCase();
+    const title = link.textContent.trim();
+    if (!title || tracks.has(key)) continue;
+    const uploader = key.split('/')[1];
+    const artist = heading.querySelector('a:not([itemprop])')?.textContent.trim() || uploader;
+    tracks.set(key, { url: new URL('https://soundcloud.com' + path), title, artist, uploader });
+  }
+  return tracks;
+}
+
+async function findRecommendations(onSearch = () => {}) {
   const savedUrls = saved.map((href) => new URL(href));
   const recentUrls = listeningHistory.map((href) => new URL(href));
   const currentUrl = parseLink(currentTrackHref);
@@ -319,28 +340,17 @@ async function renderRecommendations() {
     }
   }
 
-  if (sources.size) recommendationHint.textContent = 'Finding tracks for you…';
+  if (sources.size) onSearch();
   const pages = await Promise.all([...sources.values()].map(async (source) => ({
     ...source, page: await getSoundCloudPage(source.kind, source.path),
   })));
-  if (request !== recommendationRequest) return;
 
   const candidates = new Map();
   for (const { page, weight, reason } of pages) {
-    const markup = document.createElement('template');
-    markup.innerHTML = page;
-    const listed = new Set();
-    for (const heading of markup.content.querySelectorAll('article h2[itemprop="name"]')) {
-      const link = heading.querySelector('a[itemprop="url"]');
-      const path = link?.getAttribute('href');
-      if (!path || !/^\/[a-z0-9_-]{1,100}\/[a-z0-9_-]{1,200}$/i.test(path)) continue;
-      const key = path.toLowerCase();
-      const title = link.textContent.trim();
-      if (!title || listed.has(key)) continue;
-      listed.add(key);
+    let position = 0;
+    for (const [key, track] of listedTracks(page)) {
+      const contribution = weight / (1 + position++ / 10);
       if (excluded.has(key)) continue;
-
-      const contribution = weight / (1 + (listed.size - 1) / 10);
       const existing = candidates.get(key);
       if (existing) {
         existing.score += contribution;
@@ -349,12 +359,7 @@ async function renderRecommendations() {
           existing.bestContribution = contribution;
         }
       } else {
-        const uploader = key.split('/')[1];
-        const artist = heading.querySelector('a:not([itemprop])')?.textContent.trim() || uploader;
-        candidates.set(key, {
-          url: new URL('https://soundcloud.com' + path), title, artist, uploader, reason,
-          score: contribution, bestContribution: contribution,
-        });
+        candidates.set(key, { ...track, reason, score: contribution, bestContribution: contribution });
       }
     }
   }
@@ -367,6 +372,21 @@ async function renderRecommendations() {
     ranked.push(track);
     uploaderCounts.set(track.uploader, count + 1);
   }
+
+  return { ranked, savedPaths, hasSources: sources.size > 0, hasListings: pages.some(({ page }) => page) };
+}
+
+async function renderRecommendations() {
+  const request = ++recommendationRequest;
+  clearTimeout(recommendationRefreshTimer);
+  const now = new Date();
+  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  recommendationRefreshTimer = setTimeout(() => void renderRecommendations(), tomorrow - now);
+  const periods = recommendationPeriods(now);
+  const { ranked, savedPaths, hasSources, hasListings } = await findRecommendations(() => {
+    recommendationHint.textContent = 'Finding tracks for you…';
+  });
+  if (request !== recommendationRequest) return;
 
   const reserved = new Set();
   for (const [index, collection] of collections.entries()) {
@@ -390,8 +410,8 @@ async function renderRecommendations() {
   renderCollection(recommendationTracks, forYouTracks, savedPaths);
   recommendationHint.textContent = reserved.size || forYouTracks.length
     ? 'Picked from your listening and saved library.'
-    : !sources.size ? 'Play or save a SoundCloud track to start getting recommendations.'
-      : pages.some(({ page }) => page) ? 'No new tracks found. Try playing or saving a different artist.'
+    : !hasSources ? 'Play or save a SoundCloud track to start getting recommendations.'
+      : hasListings ? 'No new tracks found. Try playing or saving a different artist.'
         : 'SoundCloud listings are unavailable. Reopen Recommendations to try again.';
 }
 
@@ -407,6 +427,73 @@ showRecommendations.addEventListener('click', () => {
   showPage(recommendations);
   recommendationTitle.focus();
   void renderRecommendations();
+});
+
+showMyWave.addEventListener('click', () => {
+  showPage(myWave);
+  waveTitle.focus();
+});
+
+playWave.addEventListener('click', async () => {
+  if (waveQueue) {
+    if (!toggle.disabled) widgetController.toggle();
+    return;
+  }
+
+  const request = ++waveRequest;
+  playWave.disabled = true;
+  waveStatus.textContent = 'Building your mix…';
+  try {
+    const [recommendations, ...discoveryPages] = await Promise.all([
+      findRecommendations(),
+      ...['/electronic', '/hip-hop', '/indie'].map((tag) => getSoundCloudPage('discovery', tag)),
+    ]);
+    if (request !== waveRequest) return;
+
+    const savedUrls = saved.map((href) => new URL(href));
+    for (let index = savedUrls.length - 1; index > 0; index--) {
+      const swapIndex = Math.floor(Math.random() * (index + 1));
+      [savedUrls[index], savedUrls[swapIndex]] = [savedUrls[swapIndex], savedUrls[index]];
+    }
+    const periods = recommendationPeriods(new Date());
+    const cachedPicks = collections.flatMap((collection, index) =>
+      collection.period === periods[index] ? collection.tracks : []);
+    const recentPaths = new Set(listeningHistory.map((href) => trackKey(new URL(href))));
+    const recommended = [...recommendations.ranked, ...cachedPicks]
+      .filter(({ url }) => !recentPaths.has(trackKey(url))).map(({ url }) => url);
+    const discoveryLists = discoveryPages.map((page) => [...listedTracks(page).values()]);
+    const discovered = [];
+    for (let index = 0; index < Math.max(...discoveryLists.map((list) => list.length)); index++) {
+      for (const list of discoveryLists) {
+        const track = list[index];
+        if (track && !recentPaths.has(trackKey(track.url))) discovered.push(track.url);
+      }
+    }
+
+    const keyFor = (url) => publicMusicPath(url) ? trackKey(url) : url.href;
+    const seen = new Set();
+    const queue = [];
+    const groups = [savedUrls, recommended.slice(0, 20), discovered];
+    for (let index = 0; index < Math.max(...groups.map((group) => group.length)); index++) {
+      for (const group of groups) {
+        const url = group[index];
+        if (!url || seen.has(keyFor(url))) continue;
+        seen.add(keyFor(url));
+        queue.push(url);
+      }
+    }
+    if (!queue.length) {
+      waveStatus.textContent = 'No tracks available right now. Try again or add music to your library.';
+      return;
+    }
+    waveQueue = queue;
+    waveIndex = 0;
+    openTrack(waveQueue[waveIndex], true, true);
+  } catch {
+    if (request === waveRequest) waveStatus.textContent = 'Couldn’t build your mix. Try again.';
+  } finally {
+    if (request === waveRequest) updateWaveButton();
+  }
 });
 
 document.querySelector('#back-to-player').addEventListener('click', () => {
@@ -493,6 +580,16 @@ function setPlaying(playing) {
   toggle.textContent = playing ? '❚❚' : '▶';
   toggle.title = playing ? 'Pause' : 'Play';
   toggle.setAttribute('aria-label', toggle.title);
+  updateWaveButton();
+}
+
+function updateWaveButton() {
+  const playing = Boolean(waveQueue && playbackBar.classList.contains('playing'));
+  const label = waveQueue ? (playing ? 'Pause My Wave' : 'Resume My Wave') : 'Start My Wave';
+  myWave.classList.toggle('playing', playing);
+  playWave.textContent = playing ? '❚❚' : '▶';
+  playWave.setAttribute('aria-label', label);
+  playWave.disabled = Boolean(waveQueue && toggle.disabled);
 }
 
 function updateProgress(event) {
@@ -509,10 +606,25 @@ function adjacentSaved(direction) {
   return saved[(index + direction + saved.length) % saved.length];
 }
 
+function adjacentTrack(direction) {
+  return waveQueue ? waveQueue[waveIndex + direction]?.href : adjacentSaved(direction);
+}
+
+function moveWaveForward(message) {
+  if (waveIndex + 1 < waveQueue.length) {
+    openTrack(waveQueue[++waveIndex], true, true);
+  } else {
+    waveQueue = null;
+    waveStatus.textContent = message;
+    updateTransport();
+    updateWaveButton();
+  }
+}
+
 function updateTransport() {
   stop.disabled = toggle.disabled;
-  const previousHref = adjacentSaved(-1);
-  const nextHref = adjacentSaved(1);
+  const previousHref = adjacentTrack(-1);
+  const nextHref = adjacentTrack(1);
   previous.disabled = toggle.disabled || !(soundIndex > 0 || (previousHref && previousHref !== active?.href));
   next.disabled = toggle.disabled || !(soundIndex + 1 < soundCount || (nextHref && nextHref !== active?.href));
 }
@@ -521,6 +633,14 @@ function moveTrack(direction) {
   const targetIndex = soundIndex + direction;
   if (targetIndex >= 0 && targetIndex < soundCount) {
     widgetController.skip(targetIndex);
+    return;
+  }
+  if (waveQueue) {
+    const target = waveQueue[waveIndex + direction];
+    if (target) {
+      waveIndex += direction;
+      openTrack(target, true, true);
+    }
     return;
   }
   const href = adjacentSaved(direction);
@@ -578,6 +698,7 @@ function connectWidget(frame) {
     controller.setVolume(volume.valueAsNumber);
     toggle.disabled = false;
     updateTransport();
+    updateWaveButton();
     status.textContent = '';
     updateArtwork();
     updateSound();
@@ -602,6 +723,10 @@ function connectWidget(frame) {
     controller.getSounds((sounds) => {
       if (widgetController !== controller || !Array.isArray(sounds)) return;
       if (sounds.length === 1 || (sounds.length > 1 && finishedIndex === sounds.length - 1)) {
+        if (waveQueue) {
+          moveWaveForward('Mix finished. Press play to start another.');
+          return;
+        }
         const href = adjacentSaved(1);
         if (href) openTrack(new URL(href), true);
       }
@@ -632,6 +757,10 @@ function connectWidget(frame) {
     clearTimeout(connectTimer);
     setPlaying(false);
     toggle.disabled = true;
+    if (waveQueue) {
+      moveWaveForward('SoundCloud couldn’t play the remaining tracks. Try starting another mix.');
+      return;
+    }
     updateTransport();
     status.textContent = 'SoundCloud couldn’t play this link. Try opening the link on SoundCloud.';
   });
@@ -673,7 +802,14 @@ stop.addEventListener('click', () => {
 previous.addEventListener('click', () => moveTrack(-1));
 next.addEventListener('click', () => moveTrack(1));
 
-function openTrack(url, autoplay = false) {
+function openTrack(url, autoplay = false, fromWave = false) {
+  if (!fromWave) {
+    ++waveRequest;
+    waveQueue = null;
+    waveStatus.textContent = '';
+  } else {
+    waveStatus.textContent = 'Playing your mix';
+  }
   clearTimeout(connectTimer);
   widgetController = null;
   toggle.disabled = true;
@@ -710,6 +846,10 @@ function openTrack(url, autoplay = false) {
     if (Date.now() < deadline) {
       connectTimer = setTimeout(waitForWidget, 150);
     } else {
+      if (waveQueue) {
+        moveWaveForward('The SoundCloud player couldn’t connect. Try starting another mix.');
+        return;
+      }
       status.textContent = 'The desktop controls couldn’t connect. Try reopening the link.';
     }
   }

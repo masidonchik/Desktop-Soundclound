@@ -16,6 +16,7 @@
       <button id="show-listening-room" type="button" aria-controls="listening-room" aria-current="page">Listening room</button>
       <button id="show-recommendations" type="button" aria-expanded="false" aria-controls="recommendations">Recommendations</button>
       <button id="show-library" type="button" aria-controls="library-page">Saved library</button>
+      <button id="show-my-wave" type="button" aria-controls="my-wave">My Wave</button>
       <a class="browse" href="https://soundcloud.com/discover" target="_blank" rel="noopener">Explore SoundCloud <span aria-hidden="true">↗</span></a>
     </nav>
   </header>
@@ -48,6 +49,16 @@
       <h1 id="library-title" tabindex="-1">Saved library</h1>
       <p id="empty">Save a track or playlist with the heart button to see it here.</p>
       <ul id="library" aria-label="Saved tracks and playlists"></ul>
+    </section>
+    <section id="my-wave" class="hero" aria-labelledby="my-wave-title" hidden>
+      <h1 id="my-wave-title" tabindex="-1">My Wave</h1>
+      <p>A mix of your saved music, recommendations, and new SoundCloud tracks.</p>
+      <div class="wave-stage">
+        <div class="wave-bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+        <button id="play-wave" class="primary" type="button" aria-label="Start My Wave">▶</button>
+        <div class="wave-bars wave-bars-mirrored" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+      </div>
+      <p id="wave-status" role="status"></p>
     </section>
     <section id="recommendations" aria-labelledby="recommendations-title" hidden>
       <button id="back-to-player" type="button">← Listening room</button>

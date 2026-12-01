@@ -97,6 +97,56 @@ main { min-width: 0; display: grid; align-items: start; padding: clamp(24px, 5vw
   padding: clamp(22px, 4vw, 46px);
 }
 .eyebrow { margin: 0 0 12px; letter-spacing: .14em; font-size: 11px; font-weight: 750; color: #ffadd2; }
+#my-wave {
+  width: min(100%, 920px);
+  margin: auto;
+  text-align: center;
+  background: radial-gradient(ellipse at center, #4a1938, transparent 72%), #151015;
+}
+#my-wave h1 { margin-bottom: 12px; }
+#my-wave p { margin: 0; color: #edd0df; }
+.wave-stage {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: clamp(8px, 3vw, 32px);
+  max-width: 580px;
+  min-height: clamp(170px, 30vw, 290px);
+  margin-inline: auto;
+}
+#play-wave {
+  display: grid;
+  place-items: center;
+  width: clamp(86px, 15vw, 144px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  font-size: clamp(28px, 5vw, 48px);
+  box-shadow: 0 0 0 8px #ff80b91a, 0 0 38px #ff80b95c;
+}
+#play-wave:disabled { cursor: wait; opacity: .7; }
+.wave-bars {
+  display: flex;
+  align-items: center;
+  justify-content: space-evenly;
+  gap: 3px;
+  height: clamp(100px, 20vw, 180px);
+}
+.wave-bars-mirrored { flex-direction: row-reverse; }
+.wave-bars i {
+  width: clamp(2px, .7vw, 7px);
+  height: 24%;
+  border-radius: 9px;
+  background: linear-gradient(#ffadd2, #b64d8d);
+}
+.wave-bars i:nth-child(2n) { height: 45%; }
+.wave-bars i:nth-child(3n) { height: 72%; }
+.wave-bars i:nth-child(5) { height: 90%; }
+#my-wave.playing .wave-bars i { animation: wave-pulse .9s ease-in-out infinite alternate; }
+#my-wave.playing .wave-bars i:nth-child(2n) { animation-delay: -.25s; }
+#my-wave.playing .wave-bars i:nth-child(3n) { animation-delay: -.5s; }
+#my-wave.playing .wave-bars i:nth-child(5) { animation-delay: -.7s; }
+@keyframes wave-pulse { from { transform: scaleY(.42); } to { transform: scaleY(1); } }
+#wave-status { min-height: 1.5em; }
 h1 { margin: 0 0 27px; font-size: clamp(32px, 5vw, 60px); line-height: 1.04; letter-spacing: -.045em; }
 label { display: block; margin-bottom: 8px; color: #ffe2ef; }
 .input-row { display: flex; gap: 8px; align-items: center; }
@@ -181,5 +231,5 @@ body { padding-bottom: var(--playback-height); }
 #player iframe { width: 100%; border: 0; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) {
-  .record { animation: none; }
+  .record, #my-wave.playing .wave-bars i { animation: none; }
 }

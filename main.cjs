@@ -33,9 +33,11 @@ app.whenReady().then(async () => {
     const suffix = kind === 'artist' && !track ? '/tracks'
       : kind === 'related' && track ? '/recommended'
       : kind === 'artwork' && (track || playlistArtwork) ? '' : null;
-    if (suffix === null) throw new Error('Invalid SoundCloud page type.');
+    const discoveryTag = kind === 'discovery' && ['/electronic', '/hip-hop', '/indie'].includes(path);
+    if (suffix === null && !discoveryTag) throw new Error('Invalid SoundCloud page type.');
 
-    const response = await fetch(`https://soundcloud.com${path}${suffix}`, {
+    const listingPath = discoveryTag ? '/tags' + path : path + suffix;
+    const response = await fetch(`https://soundcloud.com${listingPath}`, {
       redirect: 'error',
       signal: AbortSignal.timeout(8000),
     });
@@ -45,7 +47,10 @@ app.whenReady().then(async () => {
       return page.match(/<meta property="og:image" content="(https:\/\/i[1-4]\.sndcdn\.com\/[^"<>]+)"/i)?.[1] || '';
     }
     // Public listings include structured markup for visitors without scripts.
-    return page.match(/<noscript>(<article\b[\s\S]*?)<\/noscript>/i)?.[1] || '';
+    for (const [, section] of page.matchAll(/<noscript>([\s\S]*?)<\/noscript>/gi)) {
+      if (/<article\b/i.test(section)) return section;
+    }
+    return '';
   });
 
   window.webContents.on('will-navigate', (event) => event.preventDefault());
