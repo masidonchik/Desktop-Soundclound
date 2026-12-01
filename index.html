@@ -53,7 +53,22 @@
       <button id="back-to-player" type="button">← Listening room</button>
       <h1 id="recommendations-title" tabindex="-1">Recommendations</h1>
       <p id="recommendation-hint" role="status"></p>
-      <ul id="recommendation-tracks"></ul>
+      <section class="recommendation-section" aria-labelledby="daily-drops-title">
+        <h2 id="daily-drops-title">Daily Drops</h2>
+        <p>Refreshes every day.</p>
+        <p id="daily-drops-empty" hidden>No picks for today yet.</p>
+        <ul id="daily-drops" class="recommendation-tracks"></ul>
+      </section>
+      <section class="recommendation-section" aria-labelledby="weekly-wave-title">
+        <h2 id="weekly-wave-title">Weekly Wave</h2>
+        <p>Refreshes every Monday.</p>
+        <p id="weekly-wave-empty" hidden>No picks for this week yet.</p>
+        <ul id="weekly-wave" class="recommendation-tracks"></ul>
+      </section>
+      <section id="for-you" class="recommendation-section" aria-labelledby="for-you-title" hidden>
+        <h2 id="for-you-title">For You</h2>
+        <ul id="recommendation-tracks" class="recommendation-tracks"></ul>
+      </section>
     </section>
   </main>
   <div id="player" inert aria-hidden="true"></div>

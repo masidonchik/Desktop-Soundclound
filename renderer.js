@@ -11,6 +11,11 @@ const showRecommendations = document.querySelector('#show-recommendations');
 const recommendations = document.querySelector('#recommendations');
 const recommendationHint = document.querySelector('#recommendation-hint');
 const recommendationTracks = document.querySelector('#recommendation-tracks');
+const forYou = document.querySelector('#for-you');
+const collections = [
+  { id: 'daily-drops', limit: 6, list: document.querySelector('#daily-drops'), empty: document.querySelector('#daily-drops-empty') },
+  { id: 'weekly-wave', limit: 12, list: document.querySelector('#weekly-wave'), empty: document.querySelector('#weekly-wave-empty') },
+];
 const savedTrackPage = document.querySelector('#saved-track-page');
 const savedTrackArtwork = document.querySelector('#saved-track-artwork');
 const savedTrackTitle = document.querySelector('#saved-track-title');
@@ -35,6 +40,10 @@ let soundCount = 0;
 
 const storageKey = 'cloud-deck-library';
 const volumeStorageKey = 'cloud-deck-volume';
+const historyStorageKey = 'cloud-deck-listening-history';
+const collectionStorageKey = 'cloud-deck-recommendation-collections';
+const historyLimit = 30;
+let listeningHistory = [];
 let active = null;
 let currentTrackHref;
 let selectedSavedTrack;
@@ -70,6 +79,15 @@ try {
   // Volume is still available for this session.
 }
 
+try {
+  const stored = JSON.parse(localStorage.getItem(historyStorageKey) || '[]');
+  if (Array.isArray(stored)) {
+    listeningHistory = stored.filter((href) => publicMusicPath(parseLink(href), true)).slice(0, historyLimit);
+  }
+} catch {
+  // Listening history can still be kept for this session.
+}
+
 function label(url) {
   const parts = url.pathname.split('/').filter(Boolean);
   if (parts.length === 1) return url.hostname + url.pathname;
@@ -79,6 +97,23 @@ function label(url) {
 const listeningRoom = document.querySelector('#listening-room');
 const recommendationTitle = document.querySelector('#recommendations-title');
 let recommendationRequest = 0;
+let recommendationRefreshTimer;
+
+for (const collection of collections) {
+  try {
+    const snapshot = JSON.parse(localStorage.getItem(collectionStorageKey + ':' + collection.id));
+    if (typeof snapshot?.period !== 'string' || !Array.isArray(snapshot.tracks)) continue;
+    collection.period = snapshot.period;
+    collection.tracks = snapshot.tracks.flatMap((track) => {
+      const url = parseLink(track?.url);
+      if (!publicMusicPath(url, true) || typeof track.title !== 'string' ||
+          typeof track.artist !== 'string' || typeof track.reason !== 'string') return [];
+      return [{ url, title: track.title, artist: track.artist, reason: track.reason }];
+    }).slice(0, collection.limit);
+  } catch {
+    // Rebuild the collection when its stored data is unavailable.
+  }
+}
 
 function showPage(page) {
   for (const [section, button] of [
@@ -95,6 +130,7 @@ function showPage(page) {
   if (page === savedTrackPage) showLibrary.setAttribute('aria-current', 'page');
   showRecommendations.setAttribute('aria-expanded', String(page === recommendations));
   ++recommendationRequest;
+  clearTimeout(recommendationRefreshTimer);
 }
 
 function showListeningRoom() {
@@ -105,30 +141,99 @@ function trackKey(url) {
   return url.pathname.replace(/\/$/, '').toLowerCase();
 }
 
+function publicMusicPath(url, trackOnly = false) {
+  if (!url || !['soundcloud.com', 'www.soundcloud.com'].includes(url.hostname) ||
+      url.searchParams.has('secret_token')) return null;
+  const path = url.pathname.replace(/\/$/, '');
+  const track = /^\/[a-z0-9_-]{1,100}\/[a-z0-9_-]{1,200}$/i.test(path);
+  const playlist = /^\/[a-z0-9_-]{1,100}\/sets\/[a-z0-9_-]{1,200}$/i.test(path);
+  return track || (!trackOnly && playlist) ? path : null;
+}
+
+function recordListen(url) {
+  const path = publicMusicPath(url, true);
+  if (!path) return;
+  const href = 'https://soundcloud.com' + path;
+  if (listeningHistory[0]?.toLowerCase() === href.toLowerCase()) return;
+  listeningHistory = [href, ...listeningHistory.filter((value) => value.toLowerCase() !== href.toLowerCase())]
+    .slice(0, historyLimit);
+  try {
+    localStorage.setItem(historyStorageKey, JSON.stringify(listeningHistory));
+  } catch {
+    // Keep the history in memory when storage is unavailable.
+  }
+  if (!recommendations.hidden) void renderRecommendations();
+}
+
 const soundcloudPages = new Map();
 
 function getSoundCloudPage(kind, path) {
   const key = kind + ':' + path;
-  if (!soundcloudPages.has(key)) {
-    const request = window.cloudDeck.soundcloudPage(kind, path).catch(() => {
-      soundcloudPages.delete(key);
-      return '';
-    });
-    soundcloudPages.set(key, request);
-  }
-  return soundcloudPages.get(key);
+  const cached = soundcloudPages.get(key);
+  if (cached && Date.now() < cached.expires) return cached.request;
+
+  const request = window.cloudDeck.soundcloudPage(kind, path).catch(() => '').then((page) => {
+    if (!page && soundcloudPages.get(key)?.request === request) soundcloudPages.delete(key);
+    return page;
+  });
+  const expires = kind === 'artwork' ? Infinity : Date.now() + 60 * 60 * 1000;
+  soundcloudPages.set(key, { request, expires });
+  if (soundcloudPages.size > 160) soundcloudPages.delete(soundcloudPages.keys().next().value);
+  return request;
 }
 
-function addRecommendation(track) {
+function recommendationPeriods(now) {
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const monday = new Date(today);
+  monday.setDate(monday.getDate() - (monday.getDay() + 6) % 7);
+  return [today.toDateString(), monday.toDateString()];
+}
+
+function updateCollection(collection, period, ranked, reserved, limit) {
+  if (collection.period === period && collection.tracks?.length) return;
+  const previous = new Set(collection.tracks?.map((track) => trackKey(track.url)));
+  const available = ranked.filter((track) => !reserved.has(trackKey(track.url)));
+  const fresh = available.filter((track) => !previous.has(trackKey(track.url)));
+  const repeat = available.filter((track) => previous.has(trackKey(track.url)));
+  const tracks = [...fresh, ...repeat].slice(0, limit)
+    .map(({ url, title, artist, reason }) => ({ url, title, artist, reason }));
+  if (!tracks.length) return;
+
+  collection.period = period;
+  collection.tracks = tracks;
+  try {
+    localStorage.setItem(collectionStorageKey + ':' + collection.id, JSON.stringify({ period, tracks }));
+  } catch {
+    // Keep the collection stable in memory for this session.
+  }
+}
+
+function renderCollection(list, tracks, savedPaths, keepSaved = false) {
+  const focused = document.activeElement;
+  const focusedTrack = list.contains(focused) ? focused.closest('li').dataset.track : null;
+  const action = focused?.classList.contains('recommendation-save') ? '.recommendation-save:enabled' : '.recommendation-play';
+  list.replaceChildren();
+  for (const track of tracks) addRecommendation(list, track, keepSaved, savedPaths.has(trackKey(track.url)));
+
+  if (focusedTrack) {
+    const replacement = [...list.children].find((card) => card.dataset.track === focusedTrack);
+    (replacement?.querySelector(action) || replacement?.querySelector('.recommendation-play') ||
+      list.querySelector(action) || recommendationTitle).focus();
+  }
+}
+
+function addRecommendation(list, track, keepSaved, isSaved) {
   const item = document.createElement('li');
   item.dataset.track = trackKey(track.url);
   const play = document.createElement('button');
   play.type = 'button';
   play.className = 'recommendation-play';
   play.addEventListener('click', () => {
-    showListeningRoom();
+    if (currentTrackHref && publicMusicPath(new URL(currentTrackHref), true)?.toLowerCase() === trackKey(track.url) && !toggle.disabled) {
+      widgetController.play();
+      return;
+    }
     openTrack(track.url, true);
-    input.focus();
   });
   const cover = document.createElement('span');
   cover.className = 'recommendation-cover';
@@ -142,20 +247,33 @@ function addRecommendation(track) {
   title.textContent = track.title;
   const artist = document.createElement('small');
   artist.textContent = track.artist;
-  play.append(cover, title, artist);
+  const reason = document.createElement('small');
+  reason.className = 'recommendation-reason';
+  reason.textContent = track.reason;
+  play.append(cover, title, artist, reason);
 
   const add = document.createElement('button');
   add.type = 'button';
   add.className = 'recommendation-save';
-  add.textContent = 'Save';
-  add.setAttribute('aria-label', 'Save ' + track.title + ' to library');
+  add.textContent = isSaved ? 'Saved' : 'Save';
+  add.disabled = isSaved;
+  add.setAttribute('aria-label', isSaved ? track.title + ' is saved' : 'Save ' + track.title + ' to library');
   add.addEventListener('click', () => {
     if (!updateLibrary(track.url.href)) return;
-    (recommendationTracks.querySelector('.recommendation-save') || recommendationTitle).focus();
+    if (keepSaved) {
+      add.textContent = 'Saved';
+      add.setAttribute('aria-label', track.title + ' is saved');
+      add.disabled = true;
+      play.focus();
+      return;
+    }
+    const nextCard = item.nextElementSibling || item.previousElementSibling;
+    item.remove();
+    (nextCard?.querySelector('.recommendation-save') || recommendationTitle).focus();
   });
 
   item.append(play, add);
-  recommendationTracks.append(item);
+  list.append(item);
   void getSoundCloudPage('artwork', track.url.pathname).then((artworkUrl) => {
     if (artworkUrl && item.isConnected) image.src = artworkUrl;
   });
@@ -163,65 +281,118 @@ function addRecommendation(track) {
 
 async function renderRecommendations() {
   const request = ++recommendationRequest;
+  clearTimeout(recommendationRefreshTimer);
+  const now = new Date();
+  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  recommendationRefreshTimer = setTimeout(() => void renderRecommendations(), tomorrow - now);
+  const periods = recommendationPeriods(now);
   const savedUrls = saved.map((href) => new URL(href));
-  const savedPaths = new Set(savedUrls.map(trackKey));
-  const publicPaths = savedUrls
-    .filter((url) => ['soundcloud.com', 'www.soundcloud.com'].includes(url.hostname))
-    .map(trackKey);
-  const artists = [...new Set(publicPaths.map((path) => '/' + path.split('/')[1]))].slice(0, 6);
-  const seeds = [...new Set(publicPaths.filter((path) => path.split('/').length === 3))].slice(0, 6);
-  const sources = [
-    ...artists.map((path) => getSoundCloudPage('artist', path)),
-    ...seeds.map((path) => getSoundCloudPage('related', path)),
-  ];
+  const recentUrls = listeningHistory.map((href) => new URL(href));
+  const currentUrl = parseLink(currentTrackHref);
+  const excluded = new Set([...savedUrls, ...recentUrls, currentUrl]
+    .filter((url) => publicMusicPath(url, true)).map(trackKey));
+  const savedPaths = new Set(savedUrls.filter((url) => publicMusicPath(url, true)).map(trackKey));
+  const sources = new Map();
 
-  for (const card of [...recommendationTracks.children]) {
-    if (savedPaths.has(card.dataset.track)) card.remove();
+  function addSource(kind, path, weight, reason) {
+    const key = kind + ':' + path.toLowerCase();
+    const existing = sources.get(key);
+    if (existing) {
+      if (weight > existing.weight) existing.reason = reason;
+      existing.weight = Math.max(weight, existing.weight);
+      return;
+    }
+    sources.set(key, { kind, path, weight, reason });
   }
 
-  if (!sources.length) {
-    recommendationTracks.replaceChildren();
-    recommendationHint.textContent = 'Save a track or playlist using its full SoundCloud link to get recommendations.';
-    return;
+  for (const [urls, weight, description] of [
+    [recentUrls, 5, 'Because you played'],
+    [savedUrls, 4, 'Because you saved'],
+  ]) {
+    const paths = [...new Set(urls.map((url) => publicMusicPath(url)).filter(Boolean))].slice(0, 5);
+    for (const path of paths) {
+      const [, artist, track] = path.split('/');
+      if (publicMusicPath(new URL('https://soundcloud.com' + path), true)) {
+        addSource('related', path, weight, description + ' ' + track.replace(/-/g, ' '));
+      }
+      addSource('artist', '/' + artist, weight - 2, 'More from ' + artist.replace(/-/g, ' '));
+    }
   }
 
-  recommendationHint.textContent = 'Finding songs based on your saved music…';
-  const pages = await Promise.all(sources);
+  if (sources.size) recommendationHint.textContent = 'Finding tracks for you…';
+  const pages = await Promise.all([...sources.values()].map(async (source) => ({
+    ...source, page: await getSoundCloudPage(source.kind, source.path),
+  })));
   if (request !== recommendationRequest) return;
 
-  const seen = new Set([...savedPaths, ...Array.from(recommendationTracks.children, (card) => card.dataset.track)]);
-  function appendTracks(listings) {
-    for (const page of listings) {
-      if (recommendationTracks.children.length >= 20) return;
-      const markup = document.createElement('template');
-      markup.innerHTML = page;
-      for (const heading of markup.content.querySelectorAll('article h2[itemprop="name"]')) {
-        const link = heading.querySelector('a[itemprop="url"]');
-        const path = link?.getAttribute('href');
-        if (!path || !/^\/[a-z0-9_-]+\/[a-z0-9_-]+$/i.test(path)) continue;
-        const url = parseLink('https://soundcloud.com' + path);
-        const title = link.textContent.trim();
-        if (!url || !title || seen.has(trackKey(url))) continue;
-        seen.add(trackKey(url));
-        const artist = heading.querySelector('a:not([itemprop])')?.textContent.trim() || path.split('/')[1];
-        addRecommendation({ url, title, artist });
-        if (recommendationTracks.children.length >= 20) return;
+  const candidates = new Map();
+  for (const { page, weight, reason } of pages) {
+    const markup = document.createElement('template');
+    markup.innerHTML = page;
+    const listed = new Set();
+    for (const heading of markup.content.querySelectorAll('article h2[itemprop="name"]')) {
+      const link = heading.querySelector('a[itemprop="url"]');
+      const path = link?.getAttribute('href');
+      if (!path || !/^\/[a-z0-9_-]{1,100}\/[a-z0-9_-]{1,200}$/i.test(path)) continue;
+      const key = path.toLowerCase();
+      const title = link.textContent.trim();
+      if (!title || listed.has(key)) continue;
+      listed.add(key);
+      if (excluded.has(key)) continue;
+
+      const contribution = weight / (1 + (listed.size - 1) / 10);
+      const existing = candidates.get(key);
+      if (existing) {
+        existing.score += contribution;
+        if (contribution > existing.bestContribution) {
+          existing.reason = reason;
+          existing.bestContribution = contribution;
+        }
+      } else {
+        const uploader = key.split('/')[1];
+        const artist = heading.querySelector('a:not([itemprop])')?.textContent.trim() || uploader;
+        candidates.set(key, {
+          url: new URL('https://soundcloud.com' + path), title, artist, uploader, reason,
+          score: contribution, bestContribution: contribution,
+        });
       }
     }
   }
 
-  appendTracks(pages);
-  if (recommendationTracks.children.length < 20) {
-    const relatedSeeds = [...recommendationTracks.children].slice(0, 3);
-    const related = await Promise.all(relatedSeeds.map((card) => getSoundCloudPage('related', card.dataset.track)));
-    if (request !== recommendationRequest) return;
-    appendTracks(related);
+  const ranked = [];
+  const uploaderCounts = new Map();
+  for (const track of [...candidates.values()].sort((a, b) => b.score - a.score)) {
+    const count = uploaderCounts.get(track.uploader) || 0;
+    if (count >= 4) continue;
+    ranked.push(track);
+    uploaderCounts.set(track.uploader, count + 1);
   }
 
-  const count = recommendationTracks.children.length;
-  recommendationHint.textContent = count
-    ? count === 20 ? 'Based on your saved music.' : `${count} recommendations available from your saved music.`
-    : pages.some(Boolean) ? 'No new songs found for your saved music.' : 'SoundCloud listings are unavailable. Try again in a moment.';
+  const reserved = new Set();
+  for (const [index, collection] of collections.entries()) {
+    if (collection.period !== periods[index]) continue;
+    for (const track of collection.tracks) reserved.add(trackKey(track.url));
+  }
+
+  for (const [index, collection] of collections.entries()) {
+    const other = collections[1 - index];
+    const bothNeedPicks = other.period !== periods[1 - index] || !other.tracks?.length;
+    const limit = bothNeedPicks ? Math.min(collection.limit, Math.ceil(ranked.length / 3)) : collection.limit;
+    updateCollection(collection, periods[index], ranked, reserved, limit);
+    const tracks = collection.period === periods[index] ? collection.tracks : [];
+    renderCollection(collection.list, tracks, savedPaths, true);
+    collection.empty.hidden = tracks.length > 0;
+    for (const track of tracks) reserved.add(trackKey(track.url));
+  }
+
+  const forYouTracks = ranked.filter((track) => !reserved.has(trackKey(track.url))).slice(0, 20);
+  forYou.hidden = !forYouTracks.length;
+  renderCollection(recommendationTracks, forYouTracks, savedPaths);
+  recommendationHint.textContent = reserved.size || forYouTracks.length
+    ? 'Picked from your listening and saved library.'
+    : !sources.size ? 'Play or save a SoundCloud track to start getting recommendations.'
+      : pages.some(({ page }) => page) ? 'No new tracks found. Try playing or saving a different artist.'
+        : 'SoundCloud listings are unavailable. Reopen Recommendations to try again.';
 }
 
 showListeningRoomButton.addEventListener('click', showListeningRoom);
@@ -252,10 +423,10 @@ function updateMiniSave() {
   miniSave.setAttribute('aria-label', action);
 }
 
-function renderLibrary() {
+function renderLibrary(refreshRecommendations = true) {
   updateTransport();
   updateMiniSave();
-  if (!recommendations.hidden) renderRecommendations();
+  if (refreshRecommendations && !recommendations.hidden) void renderRecommendations();
   if (libraryPage.hidden) return;
   library.replaceChildren();
   empty.hidden = saved.length > 0;
@@ -384,11 +555,17 @@ function connectWidget(frame) {
   }
 
   let currentSoundIndex;
+  let previousPosition;
+  let listenedMs = 0;
+  let recorded = false;
   let failed = false;
   function updateSound() {
     controller.getCurrentSoundIndex((index) => {
       if (widgetController !== controller || index === currentSoundIndex) return;
       currentSoundIndex = index;
+      previousPosition = undefined;
+      listenedMs = 0;
+      recorded = false;
       soundIndex = index;
       updateTransport();
       updateArtwork();
@@ -414,7 +591,10 @@ function connectWidget(frame) {
     setPlaying(true);
     updateSound();
   });
-  bind(events.PAUSE, () => setPlaying(false));
+  bind(events.PAUSE, () => {
+    previousPosition = undefined;
+    setPlaying(false);
+  });
   bind(events.FINISH, () => {
     setPlaying(false);
     // The widget may advance within a playlist before getSounds returns.
@@ -427,8 +607,26 @@ function connectWidget(frame) {
       }
     });
   });
-  bind(events.PLAY_PROGRESS, updateProgress);
-  bind(events.SEEK, updateProgress);
+  bind(events.PLAY_PROGRESS, (event) => {
+    updateProgress(event);
+    if (recorded || currentSoundIndex === undefined || !Number.isFinite(event.currentPosition)) return;
+    const position = event.currentPosition;
+    const delta = position - previousPosition;
+    previousPosition = position;
+    if (delta > 0 && delta <= 2000) listenedMs += delta;
+    if (listenedMs < 10000 && !(listenedMs >= 1000 && event.relativePosition >= 0.9)) return;
+
+    recorded = true;
+    const index = currentSoundIndex;
+    controller.getCurrentSound((sound) => {
+      if (widgetController !== controller || currentSoundIndex !== index) return;
+      recordListen(parseLink(sound?.permalink_url) || active);
+    });
+  });
+  bind(events.SEEK, (event) => {
+    previousPosition = undefined;
+    updateProgress(event);
+  });
   bind(events.ERROR, () => {
     failed = true;
     clearTimeout(connectTimer);
@@ -516,7 +714,7 @@ function openTrack(url, autoplay = false) {
     }
   }
   waitForWidget();
-  renderLibrary();
+  renderLibrary(false);
 }
 
 form.addEventListener('submit', (event) => {
